@@ -11,7 +11,6 @@ import sqlite3
 import hashlib
 import smtplib
 from email.message import EmailMessage
-
 import fitz
 import jwt
 from cryptography.fernet import Fernet, InvalidToken
@@ -35,22 +34,17 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 from contextlib import asynccontextmanager
 
-# ============================================================
-# 1. CONFIGURATION
-# ============================================================
+#  CONFIGURATION
 load_dotenv()
-
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATABASE_PATH = BASE_DIR / "docusphere.db"
 STORAGE_DIR = BASE_DIR / "storage" / "documents"
 STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-
 MAX_FILE_SIZE = 20 * 1024 * 1024
 MAX_CATEGORY_LENGTH = 40
 ALLOWED_EXTENSIONS = {
     ".pdf", ".png", ".jpg", ".jpeg", ".txt", ".csv", ".doc", ".docx"
 }
-
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES = int(
@@ -85,9 +79,7 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM_EMAIL = os.getenv("SMTP_FROM_EMAIL", SMTP_USERNAME)
 PASSWORD_RESET_EXPIRE_MINUTES = 30
 
-# ============================================================
-# 2. FASTAPI APPLICATION
-# ============================================================
+#  FASTAPI APPLICATION
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     scheduler = BackgroundScheduler(
@@ -139,22 +131,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ============================================================
-# 3. DATABASE
-# ============================================================
+#  DATABASE
 def get_connection():
     connection = sqlite3.connect(DATABASE_PATH)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
-
 def table_columns(connection, table_name):
     return {
         row["name"]
         for row in connection.execute(f"PRAGMA table_info({table_name})").fetchall()
     }
-
 
 def initialize_database():
     with get_connection() as connection:
@@ -190,7 +178,6 @@ def initialize_database():
                 FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
             )
         """)
-
         # Safe, repeatable migration for databases created before authentication.
         if "user_id" not in table_columns(connection, "documents"):
             connection.execute(
@@ -210,7 +197,6 @@ def initialize_database():
             connection.execute(
                 "ALTER TABLE reminders ADD COLUMN notification_channel TEXT NOT NULL DEFAULT 'gmail'"
             )
-
         # Upgrade reminder schema to support optional documents and independent channels.
         reminder_columns = table_columns(connection, "reminders")
         needs_reminder_rebuild = (
@@ -336,26 +322,20 @@ def initialize_database():
     )
 """)
 
-
 initialize_database()
 
-# ============================================================
-# 4. AUTHENTICATION
-# ============================================================
+# AUTHENTICATION
 class UserSignup(BaseModel):
     name: str
     email: EmailStr
     password: str
 
-
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
 
-
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
-
 
 class ResetPasswordRequest(BaseModel):
     token: str
@@ -365,14 +345,11 @@ class ResetPasswordRequest(BaseModel):
 class DeleteAccountRequest(BaseModel):
     current_password: str
 
-
 class CategoryUpdate(BaseModel):
     category: str
 
-
 class CategoryCreate(BaseModel):
     name: str
-
 
 class ReminderCreate(BaseModel):
     title: str
@@ -385,15 +362,12 @@ class ReminderCreate(BaseModel):
     # Legacy compatibility for older clients.
     notification_channel: str | None = None
 
-
 class ReminderCompletionUpdate(BaseModel):
     completed: bool
-
 
 class NotificationPreferencesUpdate(BaseModel):
     gmail_enabled: bool | None = None
     google_calendar_enabled: bool | None = None
-
 
 class DocumentExtraction(BaseModel):
     document_type: str | None = None
@@ -407,19 +381,15 @@ class DocumentExtraction(BaseModel):
     expiry_date: date | None = None
     summary: str | None = None
 
-
 class DocumentImageExtraction(DocumentExtraction):
     recognized_text: str | None = None
-
 class AudioSummaryResponse(BaseModel):
     transcript: str
     summary: str
 
-
 class PDFChatMessage(BaseModel):
     role: str
     content: str
-
 
 class PDFChatRequest(BaseModel):
     document_id: str
@@ -435,7 +405,6 @@ def create_access_token(user_id: str):
         JWT_SECRET_KEY,
         algorithm=JWT_ALGORITHM,
     )
-
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
@@ -468,7 +437,6 @@ def get_current_user(
         raise unauthorized
     return dict(user)
 
-
 def public_user(user):
     return {
         "id": user["id"],
@@ -476,7 +444,6 @@ def public_user(user):
         "email": user["email"],
         "created_at": user["created_at"],
     }
-
 
 @app.post("/api/auth/signup", status_code=201)
 def signup(payload: UserSignup):
@@ -516,7 +483,6 @@ def signup(payload: UserSignup):
     user = {"id": user_id, "name": name, "email": email, "created_at": created_at}
     return {"access_token": create_access_token(user_id), "token_type": "bearer", "user": user}
 
-
 @app.post("/api/auth/login")
 def login(payload: UserLogin):
     email = str(payload.email).strip().lower()
@@ -534,11 +500,9 @@ def login(payload: UserLogin):
         "user": public_user(row),
     }
 
-
 @app.get("/api/auth/me")
 def get_me(current_user=Depends(get_current_user)):
     return {"user": current_user}
-
 
 def send_password_reset_email(recipient: str, reset_url: str):
     if not SMTP_USERNAME or not SMTP_PASSWORD or not SMTP_FROM_EMAIL:
@@ -588,7 +552,6 @@ def send_reminder_email(recipient: str, reminder_title: str,
         server.login(SMTP_USERNAME, SMTP_PASSWORD)
         server.send_message(message)
 
-
 def get_notification_preferences(user_id: str):
     with get_connection() as connection:
         row = connection.execute(
@@ -606,7 +569,6 @@ def get_notification_preferences(user_id: str):
         ).fetchone() is not None
         return {"gmail_enabled": True, "google_calendar_enabled": connected}
 
-
 def save_notification_preferences(user_id: str, gmail_enabled: bool, google_calendar_enabled: bool):
     with get_connection() as connection:
         connection.execute("""
@@ -621,7 +583,6 @@ def save_notification_preferences(user_id: str, gmail_enabled: bool, google_cale
             user_id, int(gmail_enabled), int(google_calendar_enabled),
             datetime.now(timezone.utc).isoformat(),
         ))
-
 
 def process_due_reminders():
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
@@ -664,7 +625,6 @@ def process_due_reminders():
         except Exception as error:
             print(f"Reminder email failed for {reminder['reminder_id']}: {error}")
 
-
 @app.post("/api/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest):
     email = str(payload.email).strip().lower()
@@ -698,7 +658,6 @@ def forgot_password(payload: ForgotPasswordRequest):
         print(f"Password reset email delivery failed: {exc}")
         # Do not expose account existence or SMTP details to the requester.
     return generic_response
-
 
 @app.post("/api/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest):
@@ -743,7 +702,6 @@ def reset_password(payload: ResetPasswordRequest):
             (row["user_id"],),
         )
     return {"message": "Your password has been reset. You can now log in."}
-
 
 @app.delete("/api/auth/account")
 def delete_account(
@@ -791,10 +749,7 @@ def delete_account(
 
     return {"message": "Your DocuSphere account and associated data have been permanently deleted."}
 
-
-# ============================================================
-# 5. COMMON HELPERS
-# ============================================================
+#  COMMON HELPERS
 def categorize(filename: str) -> str:
     name = filename.lower()
     if any(word in name for word in ["bill", "invoice", "receipt", "payment"]):
@@ -816,7 +771,6 @@ def validate_category(category: str) -> str:
         raise HTTPException(400, f"Category cannot exceed {MAX_CATEGORY_LENGTH} characters.")
     return category
 
-
 def validate_reminder_date(date_string: str) -> str:
     try:
         parsed = datetime.strptime(date_string, "%Y-%m-%d")
@@ -825,7 +779,6 @@ def validate_reminder_date(date_string: str) -> str:
     except ValueError:
         raise HTTPException(400, "Date must be a valid date in YYYY-MM-DD format.")
     return date_string
-
 
 def document_response(row):
     return {
@@ -838,7 +791,6 @@ def document_response(row):
         "created_at": row["created_at"],
         "deleted_at": row["deleted_at"] if "deleted_at" in row.keys() else None,
     }
-
 
 def reminder_response(row):
     keys = row.keys()
@@ -855,8 +807,6 @@ def reminder_response(row):
         "google_calendar": bool(row["google_calendar"]) if "google_calendar" in keys else legacy_channel in ("calendar", "both"),
         "created_at": row["created_at"],
     }
-
-
 def extract_pdf_text(file_path: Path) -> str:
     try:
         with fitz.open(file_path) as pdf:
@@ -864,7 +814,6 @@ def extract_pdf_text(file_path: Path) -> str:
     except Exception as exc:
         print(f"PDF extraction error: {exc}")
         return ""
-
 
 def get_owned_document(connection, document_id: str, user_id: str):
     row = connection.execute(
@@ -875,14 +824,10 @@ def get_owned_document(connection, document_id: str, user_id: str):
         raise HTTPException(404, "Document not found.")
     return row
 
-
-# ============================================================
-# 6. HOME AND HEALTH
-# ============================================================
+#  HOME AND HEALTH
 @app.get("/")
 def home():
     return {"message": "Welcome to the DocuSphere API", "version": "2.0.0"}
-
 
 @app.get("/api/health")
 def health_check():
@@ -891,10 +836,7 @@ def health_check():
         "database": "SQLite", "pdf_extraction": "PyMuPDF",
     }
 
-
-# ============================================================
-# 7. DOCUMENT UPLOAD
-# ============================================================
+# . DOCUMENT UPLOAD
 @app.post("/api/documents", status_code=201)
 async def upload_document(
     file: UploadFile = File(...),
@@ -963,10 +905,7 @@ async def upload_document(
     finally:
         await file.close()
 
-
-# ============================================================
-# 8. LIST, SEARCH AND CATEGORIES
-# ============================================================
+#  LIST, SEARCH AND CATEGORIES
 @app.get("/api/documents")
 def list_documents(q: str = "", category: str = "All", current_user=Depends(get_current_user)):
     query = "SELECT * FROM documents WHERE user_id = ? AND deleted_at IS NULL AND name LIKE ? COLLATE NOCASE"
@@ -978,7 +917,6 @@ def list_documents(q: str = "", category: str = "All", current_user=Depends(get_
     with get_connection() as connection:
         rows = connection.execute(query, params).fetchall()
     return [document_response(row) for row in rows]
-
 
 @app.get("/api/categories")
 def list_categories(current_user=Depends(get_current_user)):
@@ -999,7 +937,6 @@ def list_categories(current_user=Depends(get_current_user)):
     )
     return ["All", *built_in, *custom]
 
-
 @app.post("/api/categories", status_code=201)
 def create_category(payload: CategoryCreate, current_user=Depends(get_current_user)):
     category = validate_category(payload.name)
@@ -1016,7 +953,6 @@ def create_category(payload: CategoryCreate, current_user=Depends(get_current_us
             raise HTTPException(409, "This category already exists.")
     return {"message": "Category created successfully.", "category": category}
 
-
 @app.patch("/api/documents/{document_id}/category")
 def update_document_category(document_id: str, payload: CategoryUpdate, current_user=Depends(get_current_user)):
     category = validate_category(payload.category)
@@ -1031,7 +967,6 @@ def update_document_category(document_id: str, payload: CategoryUpdate, current_
             (document_id, current_user["id"]),
         ).fetchone()
     return {"message": "Document category updated successfully.", "document": document_response(updated)}
-
 
 @app.delete("/api/categories/{category_name}")
 def delete_category(category_name: str, current_user=Depends(get_current_user)):
@@ -1052,13 +987,8 @@ def delete_category(category_name: str, current_user=Depends(get_current_user)):
         )
     return {"message": f"Category '{category_name}' deleted. Its documents were moved to Other."}
 
-
-# ============================================================
-# 9. PDF BIN (15-DAY RECOVERY WINDOW)
-# ============================================================
+#  PDF BIN (15-DAY RECOVERY WINDOW)
 BIN_RETENTION_DAYS = 15
-
-
 def permanently_delete_document(connection, row):
     """Remove a document and its dependent records, then its stored file."""
     document_id = row["id"]
@@ -1067,7 +997,6 @@ def permanently_delete_document(connection, row):
     connection.execute("DELETE FROM document_extractions WHERE document_id = ?", (document_id,))
     connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
     (STORAGE_DIR / row["storage_name"]).unlink(missing_ok=True)
-
 
 def purge_expired_bin_documents():
     cutoff = (datetime.now(timezone.utc) - timedelta(days=BIN_RETENTION_DAYS)).isoformat()
@@ -1078,7 +1007,6 @@ def purge_expired_bin_documents():
         ).fetchall()
         for row in expired:
             permanently_delete_document(connection, row)
-
 
 @app.delete("/api/documents/{document_id}")
 def move_pdf_to_bin(document_id: str, current_user=Depends(get_current_user)):
@@ -1099,7 +1027,6 @@ def move_pdf_to_bin(document_id: str, current_user=Depends(get_current_user)):
         "deleted_at": deleted_at,
         "permanent_deletion_after_days": BIN_RETENTION_DAYS,
     }
-
 
 @app.get("/api/bin")
 def list_bin(current_user=Depends(get_current_user)):
@@ -1124,7 +1051,6 @@ def list_bin(current_user=Depends(get_current_user)):
         })
     return results
 
-
 @app.post("/api/bin/{document_id}/restore")
 def restore_pdf_from_bin(document_id: str, current_user=Depends(get_current_user)):
     with get_connection() as connection:
@@ -1143,7 +1069,6 @@ def restore_pdf_from_bin(document_id: str, current_user=Depends(get_current_user
         )
     return {"message": "PDF restored successfully.", "document": document_response(row)}
 
-
 @app.delete("/api/bin/{document_id}")
 def permanently_delete_pdf(document_id: str, current_user=Depends(get_current_user)):
     with get_connection() as connection:
@@ -1156,10 +1081,7 @@ def permanently_delete_pdf(document_id: str, current_user=Depends(get_current_us
         permanently_delete_document(connection, row)
     return {"message": "PDF permanently deleted."}
 
-
-# ============================================================
-# 10. DOCUMENT DOWNLOAD, TEXT AND AI EXTRACTION
-# ============================================================
+#  DOCUMENT DOWNLOAD, TEXT AND AI EXTRACTION
 @app.get("/api/documents/{document_id}/download")
 def download_document(document_id: str, current_user=Depends(get_current_user)):
     with get_connection() as connection:
@@ -1173,7 +1095,6 @@ def download_document(document_id: str, current_user=Depends(get_current_user)):
         path=path, media_type=row["content_type"] or "application/octet-stream",
         filename=row["name"], content_disposition_type=disposition,
     )
-
 
 @app.get("/api/documents/{document_id}/text")
 def get_document_text(document_id: str, current_user=Depends(get_current_user)):
@@ -1191,7 +1112,6 @@ def get_document_text(document_id: str, current_user=Depends(get_current_user)):
         "extracted_text": row["extracted_text"], "extracted_at": row["extracted_at"],
         "characters": len(row["extracted_text"]),
     }
-
 
 def extract_document_information(text: str):
     if not GEMINI_API_KEY:
@@ -1222,7 +1142,6 @@ DOCUMENT TEXT:
     except Exception as exc:
         print(f"Gemini extraction error: {exc}")
         raise HTTPException(502, "AI document extraction failed.") from exc
-
 
 def extract_document_information_from_file(file_path: Path, mime_type: str):
     if not GEMINI_API_KEY:
@@ -1265,7 +1184,6 @@ Return the full recognized text in recognized_text.
                 client.files.delete(name=uploaded_file.name)
             except Exception as cleanup_error:
                 print(f"Gemini temporary file cleanup failed: {cleanup_error}")
-
 
 @app.post("/api/documents/{document_id}/extract")
 def run_document_extraction(document_id: str, current_user=Depends(get_current_user)):
@@ -1322,7 +1240,6 @@ def run_document_extraction(document_id: str, current_user=Depends(get_current_u
         "review_required": True,
     }
 
-
 @app.get("/api/documents/{document_id}/extraction")
 def get_document_extraction(document_id: str, current_user=Depends(get_current_user)):
     with get_connection() as connection:
@@ -1337,7 +1254,6 @@ def get_document_extraction(document_id: str, current_user=Depends(get_current_u
         "extracted_information": json.loads(row["extracted_json"]),
         "extracted_at": row["extracted_at"],
     }
-
 
 @app.delete("/api/documents/{document_id}")
 def delete_document(document_id: str, current_user=Depends(get_current_user)):
@@ -1354,10 +1270,7 @@ def delete_document(document_id: str, current_user=Depends(get_current_user)):
     (STORAGE_DIR / row["storage_name"]).unlink(missing_ok=True)
     return {"message": "Document, extracted text and linked reminders deleted successfully."}
 
-
-# ============================================================
-# 10. REMINDERS
-# ============================================================
+#  REMINDERS
 @app.get("/api/reminders")
 def list_reminders(current_user=Depends(get_current_user)):
     with get_connection() as connection:
@@ -1368,7 +1281,6 @@ def list_reminders(current_user=Depends(get_current_user)):
             ORDER BY r.date ASC, r.created_at DESC
         """, (current_user["id"], current_user["id"])).fetchall()
     return [reminder_response(row) for row in rows]
-
 
 @app.post("/api/reminders", status_code=201)
 def create_reminder(payload: ReminderCreate, current_user=Depends(get_current_user)):
@@ -1432,7 +1344,6 @@ def create_reminder(payload: ReminderCreate, current_user=Depends(get_current_us
             LEFT JOIN documents d ON d.id = r.document_id WHERE r.id = ? AND r.user_id = ?""", (reminder_id,user_id)).fetchone()
     return {"message":"Reminder created successfully.","reminder":reminder_response(row),"google_calendar_synced":bool(google_event_id)}
 
-
 @app.get("/api/notifications/preferences")
 def read_notification_preferences(current_user=Depends(get_current_user)):
     prefs = get_notification_preferences(current_user["id"])
@@ -1442,7 +1353,6 @@ def read_notification_preferences(current_user=Depends(get_current_user)):
             (current_user["id"],),
         ).fetchone() is not None
     return {**prefs, "google_calendar_connected": connected}
-
 
 @app.patch("/api/notifications/preferences")
 def update_notification_preferences(payload: NotificationPreferencesUpdate, current_user=Depends(get_current_user)):
@@ -1463,7 +1373,6 @@ def update_notification_preferences(payload: NotificationPreferencesUpdate, curr
         "gmail_enabled": gmail_enabled,
         "google_calendar_enabled": calendar_enabled,
     }
-
 
 @app.post("/api/notifications/gmail/disconnect")
 def disconnect_gmail_reminders(current_user=Depends(get_current_user)):
@@ -1490,7 +1399,6 @@ def delete_reminder(reminder_id: str, current_user=Depends(get_current_user)):
         )
     return {"message": "Reminder deleted successfully."}
 
-
 @app.patch("/api/reminders/{reminder_id}/completed")
 def update_reminder_completed(
     reminder_id: str,
@@ -1515,10 +1423,7 @@ def update_reminder_completed(
         """, (reminder_id, current_user["id"])).fetchone()
     return {"message": "Reminder status updated successfully.", "reminder": reminder_response(updated)}
 
-
-# ============================================================
-# 11. GOOGLE CALENDAR - USER-SCOPED OAUTH
-# ============================================================
+#  GOOGLE CALENDAR - USER-SCOPED OAUTH
 def get_google_flow(state=None, code_verifier=None, autogenerate_code_verifier=False):
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(500, "Google OAuth credentials are not configured.")
@@ -1543,20 +1448,17 @@ def get_google_flow(state=None, code_verifier=None, autogenerate_code_verifier=F
 
     return flow
 
-
 def encrypt_google_credentials(credentials):
     if not GOOGLE_TOKEN_ENCRYPTION_KEY:
         raise HTTPException(500, "Google token encryption key is missing.")
     cipher = Fernet(GOOGLE_TOKEN_ENCRYPTION_KEY.encode())
     return cipher.encrypt(credentials.to_json().encode()).decode()
 
-
 def decrypt_google_credentials(encrypted_data):
     if not GOOGLE_TOKEN_ENCRYPTION_KEY:
         raise HTTPException(500, "Google token encryption key is missing.")
     cipher = Fernet(GOOGLE_TOKEN_ENCRYPTION_KEY.encode())
     return json.loads(cipher.decrypt(encrypted_data.encode()).decode())
-
 
 def save_google_credentials(credentials, user_id: str):
     encrypted = encrypt_google_credentials(credentials)
@@ -1626,9 +1528,6 @@ def get_google_credentials(user_id: str):
     except InvalidToken as exc:
         raise HTTPException(500, "Stored Google credentials could not be decrypted.") from exc
     
-
-
-
 @app.get("/api/google/connect")
 def google_connect(current_user=Depends(get_current_user)):
     state = secrets.token_urlsafe(32)
@@ -1673,12 +1572,6 @@ def google_connect(current_user=Depends(get_current_user)):
     return {
         "authorization_url": authorization_url
     }
-
-
-
-
-
-
 
 @app.get("/api/google/callback")
 def google_callback(state: str = "", code: str = "", error: str | None = None):
@@ -1737,7 +1630,6 @@ def google_status(current_user=Depends(get_current_user)):
         "message": "Google Calendar connected successfully." if credentials else "Google Calendar is not connected.",
     }
 
-
 @app.get("/api/google/events")
 def google_events(
     time_min: str | None = None,
@@ -1767,12 +1659,7 @@ def google_events(
         print(f"Google Calendar API error: {exc}")
         raise HTTPException(502, "Unable to retrieve Google Calendar events.") from exc
 
-
-# ============================================================
-# AI PDF ASSISTANT - CHAT Q&A + VOICE SUMMARY
-# Keep both PDF assistant actions together in the frontend.
-# ============================================================
-
+# AI PDF ASSISTANT - CHAT Q&A + VOICE SUMMARY and Keep both PDF assistant actions together in the frontend.
 @app.post("/api/pdf/chat")
 def chat_with_stored_pdf(
     payload: PDFChatRequest,
@@ -1922,7 +1809,6 @@ USER QUESTION:
         503,
         "PDF chat is temporarily unavailable. Please try again shortly.",
     )
-
 
 @app.post("/api/pdf/voice-summary")
 def summarize_pdf_for_voice(
