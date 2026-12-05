@@ -1,6 +1,6 @@
+
 const API_BASE_URL = "http://127.0.0.1:8000/api";
 
-// Keep the token in localStorage so a refresh can restore the signed-in session.
 const TOKEN_KEY = "docusphere_access_token";
 
 export function getToken() {
@@ -8,99 +8,96 @@ export function getToken() {
 }
 
 export function setToken(token) {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
 }
 
-export function clearToken() {
-  localStorage.removeItem(TOKEN_KEY);
-}
-
-async function apiRequest(endpoint, options = {}) {
-  let response;
-  const headers = new Headers(options.headers || {});
+function authHeaders(extraHeaders = {}) {
   const token = getToken();
 
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
+  return {
+    ...extraHeaders,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
 
-  try {
-    response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
-      headers,
-    });
-  } catch {
-    throw new Error(
-      "Cannot connect to the DocuSphere server. Make sure your FastAPI backend is running on port 8000."
-    );
-  }
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: authHeaders(options.headers || {}),
+  });
 
   const contentType = response.headers.get("content-type") || "";
-  let result = null;
-
-  if (contentType.includes("application/json")) {
-    try {
-      result = await response.json();
-    } catch {
-      result = null;
-    }
-  } else if (response.status !== 204) {
-    result = await response.text();
-  }
+  const data = contentType.includes("application/json")
+    ? await response.json()
+    : await response.text();
 
   if (!response.ok) {
-    let message = "Something went wrong. Please try again.";
-
-    if (typeof result === "string" && result.trim()) {
-      message = result;
-    } else if (result) {
-      const detail = result.detail || result.message;
-
-      if (Array.isArray(detail)) {
-        message = detail
-          .map((item) => item.msg || JSON.stringify(item))
-          .join(", ");
-      } else if (typeof detail === "string") {
-        message = detail;
-      }
-    }
-
-    if (response.status === 401) {
-      // Leave token clearing to the calling UI.
-    }
+    const message =
+      typeof data === "object" && data !== null
+        ? data.detail || data.message || "Request failed."
+        : data || "Request failed.";
 
     throw new Error(message);
   }
 
-  return result;
+  return data;
 }
 
-// AUTHENTICATION
-export async function signup(payload) {
-  return apiRequest("/auth/signup", {
+// -------------------------
+// Authentication
+// -------------------------
+
+export async function signup({ name, email, password }) {
+  const data = await apiRequest("/auth/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ name, email, password }),
   });
+
+  setToken(data.access_token);
+  return data;
 }
 
-export async function login(payload) {
-  return apiRequest("/auth/login", {
+export async function login({ email, password }) {
+  const data = await apiRequest("/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ email, password }),
   });
-}
 
-export async function getCurrentUser() {
-  return apiRequest("/auth/me");
+  setToken(data.access_token);
+  return data;
 }
 
 export function logout() {
-  clearToken();
+  setToken(null);
 }
 
-export async function forgotPassword(email) {
+export function getMe() {
+  return apiRequest("/auth/me");
+}
+
+export function updateAccountProfile({ name, email }) {
+  return apiRequest("/auth/profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, email }),
+  });
+}
+
+export function changePassword({ current_password, new_password }) {
+  return apiRequest("/auth/change-password", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ current_password, new_password }),
+  });
+}
+
+export function forgotPassword(email) {
   return apiRequest("/auth/forgot-password", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -108,7 +105,7 @@ export async function forgotPassword(email) {
   });
 }
 
-export async function resetPassword({ token, new_password }) {
+export function resetPassword(token, new_password) {
   return apiRequest("/auth/reset-password", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -116,7 +113,7 @@ export async function resetPassword({ token, new_password }) {
   });
 }
 
-export async function deleteAccount(current_password) {
+export function deleteAccount(current_password) {
   return apiRequest("/auth/account", {
     method: "DELETE",
     headers: { "Content-Type": "application/json" },
@@ -124,41 +121,19 @@ export async function deleteAccount(current_password) {
   });
 }
 
-// HEALTH CHECK
-export async function checkHealth() {
-  return apiRequest("/health");
+// -------------------------
+// Documents and categories
+// -------------------------
+
+export function getDocuments({ q = "", category = "All" } = {}) {
+  const params = new URLSearchParams({ q, category });
+  return apiRequest(`/documents?${params.toString()}`);
 }
 
-// DOCUMENTS: LIST AND SEARCH
-export async function getDocuments({ q = "", category = "" } = {}) {
-  const params = new URLSearchParams();
-
-  if (q.trim()) params.set("q", q.trim());
-  if (category && category !== "All") {
-    params.set("category", category);
-  }
-
-  const queryString = params.toString();
-
-  return apiRequest(
-    queryString ? `/documents?${queryString}` : "/documents"
-  );
-}
-
-// DOCUMENTS: UPLOAD
-export async function uploadDocument(file, category = "") {
-  if (!file) {
-    throw new Error("Please select a file to upload.");
-  }
-
-  if (!(file instanceof File)) {
-    throw new Error("Invalid file selected.");
-  }
-
+export function uploadDocument(file, category = "") {
   const formData = new FormData();
-
   formData.append("file", file);
-  formData.append("category", category.trim() || "Other");
+  formData.append("category", category);
 
   return apiRequest("/documents", {
     method: "POST",
@@ -166,166 +141,137 @@ export async function uploadDocument(file, category = "") {
   });
 }
 
-// DOCUMENTS: UPDATE CATEGORY
-export async function updateDocumentCategory(id, category) {
-  if (!id) {
-    throw new Error("Document ID is required.");
-  }
+export function downloadDocument(documentId) {
+  const token = getToken();
 
-  if (!category || !category.trim()) {
-    throw new Error("Please select or enter a category.");
-  }
-
-  return apiRequest(
-    `/documents/${encodeURIComponent(id)}/category`,
+  return fetch(
+    `${API_BASE_URL}/documents/${encodeURIComponent(documentId)}/download`,
     {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ category: category.trim() }),
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
     }
-  );
-}
+  ).then(async (response) => {
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || "Could not download document.");
+    }
 
-// CATEGORIES
-export async function getCategories() {
-  return apiRequest("/categories");
-}
-
-export async function createCategory(categoryName) {
-  if (!categoryName || !categoryName.trim()) {
-    throw new Error("Please enter a category name.");
-  }
-
-  return apiRequest("/categories", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: categoryName.trim() }),
+    return response.blob();
   });
 }
 
-export async function deleteCategory(categoryName) {
-  if (!categoryName || !categoryName.trim()) {
-    throw new Error("Category name is required.");
-  }
+export function getDocumentText(documentId) {
+  return apiRequest(`/documents/${encodeURIComponent(documentId)}/text`);
+}
 
+export function extractDocument(documentId) {
+  return apiRequest(`/documents/${encodeURIComponent(documentId)}/extract`, {
+    method: "POST",
+  });
+}
+
+export function getDocumentExtraction(documentId) {
   return apiRequest(
-    `/categories/${encodeURIComponent(categoryName.trim())}`,
+    `/documents/${encodeURIComponent(documentId)}/extraction`
+  );
+}
+
+export function updateDocumentCategory(documentId, category) {
+  return apiRequest(
+    `/documents/${encodeURIComponent(documentId)}/category`,
     {
-      method: "DELETE",
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category }),
     }
   );
 }
 
-// DOCUMENTS: AUTHENTICATED PREVIEW / DOWNLOAD
-export async function getDocumentUrl(id) {
-  if (!id) {
-    throw new Error("Document ID is required.");
-  }
-
-  const token = getToken();
-
-  if (!token) {
-    throw new Error("Please log in to open this document.");
-  }
-
-  let response;
-
-  try {
-    response = await fetch(
-      `${API_BASE_URL}/documents/${encodeURIComponent(id)}/download`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }
-    );
-  } catch {
-    throw new Error("Cannot connect to the DocuSphere server.");
-  }
-
-  if (!response.ok) {
-    let message = "Could not load this document.";
-
-    try {
-      const data = await response.json();
-      message = data.detail || message;
-    } catch {
-      // Keep the fallback message.
-    }
-
-    throw new Error(message);
-  }
-
-  return response.blob();
+// This endpoint moves PDFs to the Bin; it does not permanently delete them.
+export function deleteDocument(documentId) {
+  return apiRequest(`/documents/${encodeURIComponent(documentId)}`, {
+    method: "DELETE",
+  });
 }
 
-// DOCUMENTS: DELETE
-export async function deleteDocument(id) {
-  if (!id) {
-    throw new Error("Document ID is required.");
-  }
-
-  return apiRequest(
-    `/documents/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-    }
-  );
+export function getCategories() {
+  return apiRequest("/categories");
 }
 
-// REMINDERS
-export async function getReminders() {
+export function createCategory(name) {
+  return apiRequest("/categories", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function deleteCategory(name) {
+  return apiRequest(`/categories/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+  });
+}
+
+// -------------------------
+// Bin
+// -------------------------
+
+export function getBin() {
+  return apiRequest("/bin");
+}
+
+export function restoreFromBin(documentId) {
+  return apiRequest(`/bin/${encodeURIComponent(documentId)}/restore`, {
+    method: "POST",
+  });
+}
+
+export function permanentlyDelete(documentId) {
+  return apiRequest(`/bin/${encodeURIComponent(documentId)}`, {
+    method: "DELETE",
+  });
+}
+
+// -------------------------
+// Reminders
+// -------------------------
+
+export function getReminders() {
   return apiRequest("/reminders");
 }
 
-export async function createReminder({
+export function createReminder({
   title,
   date,
-  document_id,
+  document_id = null,
+  category = "General",
+  subcategory = "",
+  gmail = false,
+  google_calendar = false,
 }) {
-  if (!title || !title.trim()) {
-    throw new Error("Please enter a reminder title.");
-  }
-
-  if (!date) {
-    throw new Error("Please select a reminder date.");
-  }
-
-  if (!document_id) {
-    throw new Error("Please select a document for this reminder.");
-  }
-
   return apiRequest("/reminders", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      title: title.trim(),
+      title,
       date,
       document_id,
+      category,
+      subcategory,
+      gmail,
+      google_calendar,
     }),
   });
 }
 
-export async function deleteReminder(id) {
-  if (!id) {
-    throw new Error("Reminder ID is required.");
-  }
-
-  return apiRequest(
-    `/reminders/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
-    }
-  );
+export function deleteReminder(reminderId) {
+  return apiRequest(`/reminders/${encodeURIComponent(reminderId)}`, {
+    method: "DELETE",
+  });
 }
 
-export async function updateReminderCompleted(id, completed) {
-  if (!id) {
-    throw new Error("Reminder ID is required.");
-  }
-
+export function updateReminderCompleted(reminderId, completed) {
   return apiRequest(
-    `/reminders/${encodeURIComponent(id)}/completed`,
+    `/reminders/${encodeURIComponent(reminderId)}/completed`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -334,16 +280,80 @@ export async function updateReminderCompleted(id, completed) {
   );
 }
 
+// -------------------------
+// PDF AI chat and voice summary
+// -------------------------
 
-export async function getGoogleCalendarAuthorizationUrl() {
-  return apiRequest("/google/connect");
+export function chatWithPdf({ document_id, question, history = [] }) {
+  return apiRequest("/pdf/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ document_id, question, history }),
+  });
 }
 
-export async function getGoogleCalendarStatus() {
+export function summarizePdfVoice(documentId) {
+  const formData = new FormData();
+  formData.append("document_id", documentId);
+
+  return apiRequest("/pdf/voice-summary", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+// -------------------------
+// Notification preferences and Google Calendar
+// -------------------------
+
+export function getNotificationPreferences() {
+  return apiRequest("/notifications/preferences");
+}
+
+export function updateNotificationPreferences(preferences) {
+  return apiRequest("/notifications/preferences", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(preferences),
+  });
+}
+
+export function disconnectGmailReminders() {
+  return apiRequest("/notifications/gmail/disconnect", {
+    method: "POST",
+  });
+}
+
+export function getGoogleCalendarStatus() {
   return apiRequest("/google/status");
 }
 
-export async function getGoogleCalendarEvents() {
-  return apiRequest("/google/events");
+export function connectGoogleCalendar() {
+  return apiRequest("/google/connect");
 }
 
+export function getGoogleCalendarEvents({ time_min, time_max } = {}) {
+  const params = new URLSearchParams();
+
+  if (time_min) params.set("time_min", time_min);
+  if (time_max) params.set("time_max", time_max);
+
+  const query = params.toString();
+  return apiRequest(`/google/events${query ? `?${query}` : ""}`);
+}
+
+// -------------------------
+// Health check
+// -------------------------
+
+export function getApiHealth() {
+  return fetch("http://127.0.0.1:8000/api/health").then(async (response) => {
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.detail || "Backend health check failed.");
+    }
+
+    return data;
+  });
+}

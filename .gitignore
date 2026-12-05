@@ -1,0 +1,27 @@
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+*.token
+credentials.json
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Database
+*.db
+*.sqlite3
+
+# Uploaded documents
+backend/storage/
+
+# React
+node_modules/
+dist/
+
+# IDE
+.vscode/
+.idea/
