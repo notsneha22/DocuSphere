@@ -827,7 +827,13 @@ def get_owned_document(connection, document_id: str, user_id: str):
 #  HOME AND HEALTH
 @app.get("/")
 def home():
-    return {"message": "Welcome to the DocuSphere API", "version": "2.0.0"}
+    frontend_index = (
+        Path(__file__).resolve().parents[2]
+        / "frontend"
+        / "dist"
+        / "index.html"
+    )
+    return FileResponse(frontend_index)
 
 @app.get("/api/health")
 def health_check():
