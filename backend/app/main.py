@@ -33,6 +33,7 @@ from pwdlib import PasswordHash
 from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 from contextlib import asynccontextmanager
+from fastapi.staticfiles import StaticFiles
 
 #  CONFIGURATION
 load_dotenv()
@@ -1888,3 +1889,8 @@ STORED PDF TEXT:
         status_code=502,
         detail="PDF AI processing failed. Check backend terminal logs."
     ) from exc
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+if FRONTEND_DIST.exists():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
