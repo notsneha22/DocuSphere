@@ -1,5 +1,6 @@
-
-const API_BASE_URL = "http://127.0.0.1:8000/api";
+const API_BASE_URL = import.meta.env.PROD
+  ? "/api"
+  : "http://127.0.0.1:8000/api";
 
 const TOKEN_KEY = "docusphere_access_token";
 
@@ -46,11 +47,7 @@ async function apiRequest(path, options = {}) {
 
   return data;
 }
-
-// -------------------------
 // Authentication
-// -------------------------
-
 export async function signup({ name, email, password }) {
   const data = await apiRequest("/auth/signup", {
     method: "POST",
@@ -121,10 +118,7 @@ export function deleteAccount(current_password) {
   });
 }
 
-// -------------------------
 // Documents and categories
-// -------------------------
-
 export function getDocuments({ q = "", category = "All" } = {}) {
   const params = new URLSearchParams({ q, category });
   return apiRequest(`/documents?${params.toString()}`);
@@ -211,10 +205,7 @@ export function deleteCategory(name) {
   });
 }
 
-// -------------------------
 // Bin
-// -------------------------
-
 export function getBin() {
   return apiRequest("/bin");
 }
@@ -231,10 +222,7 @@ export function permanentlyDelete(documentId) {
   });
 }
 
-// -------------------------
 // Reminders
-// -------------------------
-
 export function getReminders() {
   return apiRequest("/reminders");
 }
@@ -280,10 +268,7 @@ export function updateReminderCompleted(reminderId, completed) {
   );
 }
 
-// -------------------------
 // PDF AI chat and voice summary
-// -------------------------
-
 export function chatWithPdf({ document_id, question, history = [] }) {
   return apiRequest("/pdf/chat", {
     method: "POST",
@@ -302,10 +287,7 @@ export function summarizePdfVoice(documentId) {
   });
 }
 
-// -------------------------
 // Notification preferences and Google Calendar
-// -------------------------
-
 export function getNotificationPreferences() {
   return apiRequest("/notifications/preferences");
 }
@@ -342,12 +324,9 @@ export function getGoogleCalendarEvents({ time_min, time_max } = {}) {
   return apiRequest(`/google/events${query ? `?${query}` : ""}`);
 }
 
-// -------------------------
 // Health check
-// -------------------------
-
 export function getApiHealth() {
-  return fetch("http://127.0.0.1:8000/api/health").then(async (response) => {
+  return fetch(`${API_BASE_URL}/health`).then(async (response) => {
     const data = await response.json();
 
     if (!response.ok) {
